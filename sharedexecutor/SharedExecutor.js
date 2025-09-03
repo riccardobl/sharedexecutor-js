@@ -4,7 +4,7 @@ class SharedExecutor {
     constructor(callback) {
         if (typeof onconnect !== 'undefined') {
             this.backend = new SharedWorkerBackend(callback);
-        }else {
+        } else {
             this.backend = new SharedWorkerCompatBackend(callback);
         }
 
@@ -37,11 +37,11 @@ class SharedExecutor {
 
     async registerMethod(methodName, methodFunction) {
         this.backend.registerMethod(methodName, methodFunction);
-    } 
+    }
 
-    async bindToClient(){
+    async bindToClient() {
         // console.log("Binding to client...");
-        this.backend.addMainThreadMessageListener( (event)  =>{
+        this.backend.addMainThreadMessageListener((event) => {
             // console.log('Message received from main thread:', event.data);
             const data = JSON.parse(event.data);
             if (data.type === 'invoke') {
@@ -56,14 +56,15 @@ class SharedExecutor {
                         }));
                     })
                     .catch(error => {
-                        this.backend.postMessageToMainThread(JSON.stringify({
+                        const rs = JSON.stringify({
                             type: 'result',
                             method,
-                            error: error.message,
+                            error: String(error),
                             invkId
-                        }));
+                        });
+                        this.backend.postMessageToMainThread(rs);
                     });
-            } else if(data.type === 'registerCallback') {
+            } else if (data.type === 'registerCallback') {
                 this.registerCallback(data.name, (...args) => {
                     // console.log(`Callback ${data.name} triggered with args`, args);
                     this.backend.postMessageToMainThread(JSON.stringify({
@@ -72,15 +73,15 @@ class SharedExecutor {
                         args
                     }));
                 });
-            } else if(data.type === 'unregisterCallback') {
+            } else if (data.type === 'unregisterCallback') {
                 this.unregisterCallback(data.name);
-            } else if(data.type === 'triggerCallback') {
+            } else if (data.type === 'triggerCallback') {
                 this.triggerCallback(data.name, ...data.args);
-            } else if(data.type === 'close') {
+            } else if (data.type === 'close') {
                 this.close();
             }
         });
-        
+
     }
 }
 

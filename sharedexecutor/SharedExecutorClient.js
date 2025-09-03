@@ -1,3 +1,4 @@
+import { checkPostMessageOrigin } from './strict-origin.js';
 class SharedExecutorClient {
     constructor(workerUrl, options) {
         this.callbacks = {};
@@ -9,9 +10,9 @@ class SharedExecutorClient {
             this.worker = worker.port;
             this.sharedWorker = worker;
             this.compatMode = false;
-        }else{
+        } else {
             console.log("Using SharedWorker compatibility mode");
-            const worker = new Worker(workerUrl,  options);
+            const worker = new Worker(workerUrl, options);
             worker.addEventListener('message', this.handleMessage.bind(this));
             this.worker = worker;
             this.compatMode = true;
@@ -45,13 +46,8 @@ class SharedExecutorClient {
     invoke(methodName, ...args) {
         return new Promise((resolve, reject) => {
             const invkId = `${this.worker.id}-${Math.random().toString(36).substring(2, 15)}-${Date.now()}`;
-            this.worker.postMessage(JSON.stringify({
-                type: 'invoke',
-                method: methodName,
-                args: args,
-                invkId: invkId  
-            }));
-            this.worker.addEventListener('message', (event) => {
+
+            const l = (event) => {
                 const data = JSON.parse(event.data);
                 if (data.type === 'result' && data.invkId === invkId) {
                     if (data.error) {
@@ -59,8 +55,20 @@ class SharedExecutorClient {
                     } else {
                         resolve(data.result);
                     }
+                    try {
+                        this.worker.removeEventListener('message', l);
+                    } catch (e) {
+                        console.warn('Could not remove event listener:', e);
+                    }
                 }
-            },{ once: true });
+            };
+            this.worker.addEventListener('message', l);
+            this.worker.postMessage(JSON.stringify({
+                type: 'invoke',
+                method: methodName,
+                args: args,
+                invkId: invkId
+            }));
         });
     }
 
@@ -70,7 +78,7 @@ class SharedExecutorClient {
             name: callbackName,
             args: args
         }));
-    }   
+    }
 
     close() {
         if (this.worker instanceof MessagePort) {
@@ -78,19 +86,20 @@ class SharedExecutorClient {
         } else {
             this.worker.terminate();
         }
-    }   
-    
+    }
+
     handleMessage(event) {
+        checkPostMessageOrigin(event);
         // console.log('Message received from worker:', event.data);
-        if(typeof event.data === 'string') {
+        if (typeof event.data === 'string') {
             const data = JSON.parse(event.data);
             if (data.type === 'callback') {
                 this.callbacks[data.name]?.(...data.args);
             }
         }
     }
-    
-    
+
+
 }
 
 export default SharedExecutorClient;

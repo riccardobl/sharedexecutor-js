@@ -1,3 +1,5 @@
+import { checkPostMessageOrigin } from './strict-origin.js';
+
 class SharedWorkerCompatBackend {
     constructor(callback) {
         // Constants
@@ -54,19 +56,21 @@ class SharedWorkerCompatBackend {
         });
     }
 
-     
+
 
     postMessageToMainThread(message) {
         self.postMessage(message);
     }
 
-    addMainThreadMessageListener( callback) {
-        self.addEventListener('message', callback);
+    addMainThreadMessageListener(callback) {
+        self.addEventListener('message', (ev) => {
+            checkPostMessageOrigin(ev);
+            callback(ev);
+        });
     }
 
     async ready() {
         return this.readyPromise;
-      
     }
 
 
@@ -113,12 +117,12 @@ class SharedWorkerCompatBackend {
                     resolve(Date.now());
                 };
             });
-        } catch(e){
+        } catch (e) {
             console.warn("Using fallback for ID generation:", e);
             // Fallback if IndexedDB is not available
-            return Date.now();            
-        }        
-     }
+            return Date.now();
+        }
+    }
 
 
     randomId() {
@@ -183,19 +187,24 @@ class SharedWorkerCompatBackend {
                 invokation.lastTry = Date.now(); // Reset last try if master
 
                 try {
-                    const p = this.registeredMethods[invokation.method](...invokation.args);
+                    const f = this.registeredMethods[invokation.method];
+                    if (!f) {
+                        throw new Error(`Method ${invokation.method} is not registered.`);
+                    }
+                    const p = f(...invokation.args);
 
                     if (p && typeof p.then === 'function') {
                         p.then(res => {
                             invokation.res(res);
                         }).catch(err => {
+                            console.error(`Error in invokation ${id} for method ${invokation.method}:`, err);
                             invokation.rej(err);
                         });
                     } else {
                         invokation.res(p);
                     }
                 } catch (error) {
-                    invokation.rej(error);
+                    invokation.rej("Error calling method " + invokation.method + ": " + error);
                 }
 
                 delete this.invokations[id];
@@ -225,6 +234,8 @@ class SharedWorkerCompatBackend {
      * Handle incoming messages
      */
     async handleMessage(e) {
+
+        checkPostMessageOrigin(e);
 
         const msg = e.data;
 
@@ -300,17 +311,17 @@ class SharedWorkerCompatBackend {
 
     async invoke(method, args) {
         await this.ready();
-        return new Promise((res, rej) => {
+        return new Promise((pres, prej) => {
             const invkId = this.self.id + "-" + this.randomId();
 
             this.invokations[invkId] = {
                 method,
                 args,
                 res: (result) => {
-                    res(result);
+                    pres(result);
                 },
                 rej: (error) => {
-                    rej(error);
+                    prej(error);
                 },
                 timestamp: Date.now(),
                 lastTry: 0,
@@ -323,15 +334,15 @@ class SharedWorkerCompatBackend {
 
     async triggerCallback(callbackName, ...args) {
         await this.ready();
-        if(this.isMaster){
+        if (this.isMaster) {
             // console.log(`Triggering callback ${callbackName} with args`, args);
             this.channel.postMessage({ type: 'callback', name: callbackName, args });
             this.callbacks[callbackName](...args);
         }
     }
 
-    registerCallback(callbackName, callbackFunction) {        
-        this.callbacks[callbackName] = callbackFunction;        
+    registerCallback(callbackName, callbackFunction) {
+        this.callbacks[callbackName] = callbackFunction;
     }
 
     unregisterCallback(callbackName) {
